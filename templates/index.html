@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Hand Tracking Final</title>
+
+<!-- MediaPipe -->
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+
+<style>
+body {
+  margin:0;
+  overflow:hidden;
+  background:black;
+}
+
+video {
+  position:absolute;
+  width:100%;
+  height:100%;
+  object-fit:cover;
+  transform: scaleX(-1);
+}
+
+canvas {
+  position:absolute;
+  top:0;
+  left:0;
+}
+
+#controls {
+  position:fixed;
+  top:10px;
+  left:10px;
+  z-index:10;
+}
+
+button {
+  padding:10px;
+  margin:5px;
+  background:black;
+  color:cyan;
+  border:1px solid cyan;
+  cursor:pointer;
+}
+</style>
+</head>
+
+<body>
+
+<video id="video" autoplay playsinline></video>
+<canvas id="canvas"></canvas>
+
+<div id="controls">
+  <button onclick="mode='draw'">Draw</button>
+  <button onclick="mode='energy'">Energy</button>
+  <button onclick="mode='erase'">Erase</button>
+</div>
+
+<script>
+const video = document.getElementById('video');
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+
+canvas.width = window.innerWidth;
+canvas.height = window.innerHeight;
+
+let mode = 'draw';
+let prevX = null, prevY = null;
+let energyBalls = [];
+let drawings = [];
+
+// Start camera
+navigator.mediaDevices.getUserMedia({ video: true })
+.then(stream => {
+  video.srcObject = stream;
+})
+.catch(err => {
+  alert("Camera access denied");
+});
+
+// MediaPipe
+const hands = new Hands({
+  locateFile: file => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+});
+
+hands.setOptions({
+  maxNumHands: 1,
+  modelComplexity: 1,
+  minDetectionConfidence: 0.6,
+  minTrackingConfidence: 0.6
+});
+
+hands.onResults(results => {
+
+  // clear screen
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+
+  // redraw previous drawings
+  drawings.forEach(line => {
+    ctx.strokeStyle = "cyan";
+    ctx.lineWidth = 5;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(line.x1, line.y1);
+    ctx.lineTo(line.x2, line.y2);
+    ctx.stroke();
+  });
+
+  if (!results.multiHandLandmarks) {
+    prevX = null;
+    return;
+  }
+
+  results.multiHandLandmarks.forEach(hand => {
+
+    // show all points
+    hand.forEach(point => {
+      const px = (1 - point.x) * canvas.width;
+      const py = point.y * canvas.height;
+
+      ctx.beginPath();
+      ctx.arc(px, py, 5, 0, Math.PI * 2);
+      ctx.fillStyle = "lime";
+      ctx.fill();
+    });
+
+    const index = hand[8];
+    const thumb = hand[4];
+
+    const x = (1 - index.x) * canvas.width;
+    const y = index.y * canvas.height;
+
+    // fingertip
+    ctx.beginPath();
+    ctx.arc(x, y, 10, 0, Math.PI * 2);
+    ctx.fillStyle = "red";
+    ctx.fill();
+
+    // DRAW MODE
+    if (mode === 'draw') {
+      if (prevX !== null) {
+        drawings.push({
+          x1: prevX,
+          y1: prevY,
+          x2: x,
+          y2: y
+        });
+      }
+      prevX = x;
+      prevY = y;
+    }
+
+    // ERASE MODE
+    if (mode === 'erase') {
+      drawings = [];
+      energyBalls = [];
+    }
+
+    // PINCH → ENERGY
+    const dx = index.x - thumb.x;
+    const dy = index.y - thumb.y;
+    const dist = Math.sqrt(dx*dx + dy*dy);
+
+    if (dist < 0.1 && mode === 'energy') {
+      energyBalls.push({ x, y, size: 15 });
+    }
+  });
+
+  // energy effect
+  energyBalls.forEach(ball => {
+    ball.size += 1;
+
+    const gradient = ctx.createRadialGradient(
+      ball.x, ball.y, 0,
+      ball.x, ball.y, ball.size
+    );
+
+    gradient.addColorStop(0, "rgba(0,255,255,0.8)");
+    gradient.addColorStop(1, "rgba(0,0,0,0)");
+
+    ctx.beginPath();
+    ctx.arc(ball.x, ball.y, ball.size, 0, Math.PI * 2);
+    ctx.fillStyle = gradient;
+    ctx.fill();
+  });
+});
+
+// camera loop
+const camera = new Camera(video, {
+  onFrame: async () => {
+    await hands.send({ image: video });
+  },
+  width: 640,
+  height: 480
+});
+
+camera.start();
+</script>
+
+</body>
+</html>
